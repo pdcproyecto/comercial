@@ -12477,11 +12477,48 @@ function renderHistorialDetalleBR(preliq){
   document.getElementById('f6-detalle-preview').scrollIntoView({behavior:'smooth', block:'start'});
 }
 
-document.getElementById('f1-generar-preliq').addEventListener('click', ()=>{
+// Bug real reportado por el usuario: dos Pre-Liquidaciones de clientes DISTINTOS (Grandberry y
+// Fresco) terminaron con el mismo código "PRE 001-000014" — porque nextPreliqCodigo() solo mira
+// state.preliqCounters, un contador que vive en la MEMORIA de cada navegador. Si dos sesiones
+// generan una Pre-Liquidación sin haber recargado entre medio (muy posible durante el lío de la
+// caída/redespliegue del backend de estos días), cada una calcula "el siguiente número" a partir
+// de su propia foto, desactualizada, y pueden coincidir sin que nada lo detecte hasta que una
+// pisa el registro de la otra en el Historial. Esto no lo arregla el guardado por fila que ya
+// protege a PreLiquidacionesBR (ver mergeRowSheetBeforeSave): ese protege contra perder un
+// registro YA guardado, no contra que dos registros NUEVOS elijan la misma clave antes de
+// guardarse. La corrección: justo antes de asignar el código, se trae del servidor el
+// "PreLiquidacionesBR" actual (siempre chico, nunca tan pesado como volver a traer toda
+// Facturaciones) y se adelanta el contador local al máximo real que haya ahí, aunque este
+// navegador llevara días sin recargar — así el número que se asigna parte siempre de lo último
+// que el servidor sabe que ya existe, y no solo de lo que este navegador recuerda.
+async function sincronizarContadorPreliqDesdeServidor(){
+  try{
+    const resp = await apiGet({action:'getSheet', sheet:'PreLiquidacionesBR'});
+    if(!resp || !resp.ok || !resp.rows) return;
+    let max = 0;
+    resp.rows.forEach(r=>{
+      const m = /PRE 001-(\d+)/.exec(r.codigo||'');
+      if(m) max = Math.max(max, parseInt(m[1],10));
+    });
+    const anio = new Date().getFullYear();
+    state.preliqCounters[anio] = Math.max(state.preliqCounters[anio]||0, max);
+  }catch(e){
+    // Sin conexión momentánea: se sigue con el contador local tal cual estaba, antes que bloquear
+    // la generación por completo — sigue siendo mejor que el comportamiento de antes.
+  }
+}
+document.getElementById('f1-generar-preliq').addEventListener('click', async ()=>{
   const errEl = document.getElementById('f1-preliq-error');
   errEl.textContent = '';
   const preliq = buildPreLiquidacion();
   if(preliq.error){ errEl.textContent = preliq.error; return; }
+  const btn = document.getElementById('f1-generar-preliq');
+  const textoOriginalBtn = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Verificando...';
+  await sincronizarContadorPreliqDesdeServidor();
+  btn.disabled = (state.f1_cliente==='TODOS');
+  btn.textContent = textoOriginalBtn;
   const codigo = nextPreliqCodigo();
   preliq.codigo = codigo;
   preliq.items.forEach(x=>{
