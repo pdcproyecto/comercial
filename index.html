@@ -16268,6 +16268,13 @@ function s1BadgeStatusFact(status){
   const clase = status==='Facturado' ? 'green' : (status==='Pendiente' ? 'yellow' : 'blue');
   return `<span class="badge ${clase}">${htmlEscape(status)}</span>`;
 }
+// Pedido del usuario: "Status Cobrado" pasa a ser de solo lectura en Seguimiento de Facturación
+// (s4) -- ahora se marca por GRUPO desde el Historial de Pre-Liquidaciones (s5, ver
+// marcarCobradoPreliqSA/revertirCobradoPreliqSA), nunca suelto por fila.
+function s4BadgeStatusCobrado(status){
+  if(!status || status==='Pendiente') return '<span class="badge yellow">Pendiente</span>';
+  return `<span class="badge ${status==='Cobrado'?'green':'blue'}">${htmlEscape(status)}</span>`;
+}
 // Status de Contenedor (pedido del usuario): se calcula solo a partir de si ya tiene N°
 // Contenedor asignado — nunca se guarda aparte ni se puede elegir a mano, así nunca queda
 // desincronizado del dato real.
@@ -16366,9 +16373,13 @@ function renderS4(){
   // hay calculado y no hay manual que coja el calculado. Si hay manual que priorice el manual. Al
   // final la columna de Cobro toma según la regla y este es el dato que se toma para facturar" —
   // reemplaza la única columna "Importe" de antes por estas 3 (ver importeDeRegistro/s1Calculado).
+  // Pedido del usuario: ya no tiene sentido editar "Status Facturación"/"N° Factura"/"Fecha
+  // Facturación"/"Status Cobrado" libremente por fila acá -- esa información ahora se maneja desde
+  // el Historial de Pre-Liquidaciones (s5: Generar Pre / Marcar Facturado / Marcar Cobrado / Volver
+  // a Pendiente, todo por GRUPO). Quedan como solo-lectura (insignias) en esta tabla; lo único que
+  // se puede seguir haciendo por fila, suelto, es "Exonerar"/"No se Factura" (y revertirlo) -- esos
+  // dos estados nunca pasan por una Pre-Liquidación, así que no tiene sentido mandarlos a s5.
   const thead = '<thead><tr><th></th><th>Semana</th><th>F. Despacho</th><th>N° Contenedor</th><th>Status Contenedor</th><th>Cliente</th><th>CPF/Tercero</th><th>Servicio</th><th>Producto</th><th>Presentación</th><th>N° Cajas</th><th>Observación</th><th>Calculado</th><th>Manual</th><th>Cobro</th><th>Status Facturación</th><th>N° Factura</th><th>Fecha Facturación</th><th>Status Cobrado</th><th>Pre-Liquidación</th></tr></thead>';
-  const STATUS_FACT_OPCIONES = ['Pendiente','Pre-Facturado','Facturado','No se Factura','Exonerado'];
-  const STATUS_COBRADO_OPCIONES = ['','Pendiente','Cobrado'];
   const tbody = '<tbody>'+filas.map(r=>{
     const codigoEsc = jsAttrEscape(r.codigo);
     const moneda = monedaDeTarifaServicio(r);
@@ -16379,13 +16390,17 @@ function renderS4(){
     // sugerencia de la tarifa, sin confirmar) vs nada si ni siquiera hay tarifa configurada.
     const badgeCobro = info.valor==null ? '<span class="cfg-detail">Sin Cobro</span>' : (info.esEstimado ? '<span class="badge green">calculado</span>' : '<span class="badge blue">manual</span>');
     const semanaTxt = (r.anio && r.semana) ? semanaKey(r.anio,r.semana) : '—';
-    if(!STATUS_FACT_OPCIONES.includes(r.statusFacturacion) && r.statusFacturacion) STATUS_FACT_OPCIONES.push(r.statusFacturacion);
-    if(!STATUS_COBRADO_OPCIONES.includes(r.statusCobrado) && r.statusCobrado) STATUS_COBRADO_OPCIONES.push(r.statusCobrado);
-    const optsFact = STATUS_FACT_OPCIONES.map(o=>`<option value="${htmlEscape(o)}" ${r.statusFacturacion===o?'selected':''}>${htmlEscape(o)}</option>`).join('');
-    const optsCobrado = STATUS_COBRADO_OPCIONES.map(o=>`<option value="${htmlEscape(o)}" ${r.statusCobrado===o?'selected':''}>${o?htmlEscape(o):'—'}</option>`).join('');
     const checkboxHtml = s4IsSelectable(r)
       ? `<input type="checkbox" class="s4-row-check" data-codigo="${codigoEsc}" ${isSelected(r)?'checked':''}>`
       : '';
+    const btnStyle = 'padding:1px 6px;font-size:10.5px;';
+    let accionesStatusFact = '';
+    if(s4IsSelectable(r)){
+      accionesStatusFact = `<button class="btn small secondary" style="${btnStyle}" onclick="s1UpdateField('${codigoEsc}','statusFacturacion','Exonerado')">Exonerar</button> `+
+        `<button class="btn small secondary" style="${btnStyle}" onclick="s1UpdateField('${codigoEsc}','statusFacturacion','No se Factura')">No se Factura</button>`;
+    } else if(['Exonerado','No se Factura'].includes(r.statusFacturacion)){
+      accionesStatusFact = `<button class="btn small secondary" style="${btnStyle}" onclick="s1UpdateField('${codigoEsc}','statusFacturacion','Pendiente')">Volver a Pendiente</button>`;
+    }
     return `<tr>
       <td>${checkboxHtml}</td>
       <td class="cfg-detail">${semanaTxt}</td>
@@ -16402,10 +16417,10 @@ function renderS4(){
       <td class="cfg-detail" title="Tarifa × N° Cajas × Factor, en vivo según 'Tarifas por Cliente'">${calculado!=null ? fmtMonedaSE(calculado, moneda, 2) : '—'}</td>
       <td><input type="number" step="any" value="${manualVal}" placeholder="—" style="width:90px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:5px 7px;border-radius:6px;font-size:11.5px;" onchange="s1UpdateField('${codigoEsc}','importeManual', this.value===''?'':(isNaN(parseFloat(this.value))?'':parseFloat(this.value)))"></td>
       <td>${info.valor!=null ? fmtMonedaSE(info.valor, moneda, 2) : '—'} ${badgeCobro}</td>
-      <td><select class="select-cultivo" style="width:150px;margin:0;" onchange="s1UpdateField('${codigoEsc}','statusFacturacion',this.value)">${optsFact}</select></td>
-      <td><input type="text" value="${jsAttrEscape(r.nFactura)}" style="width:100px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:5px 7px;border-radius:6px;font-size:11.5px;" onchange="s1UpdateField('${codigoEsc}','nFactura',this.value)"></td>
-      <td><input type="date" value="${r.fechaFacturacion||''}" style="width:135px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:5px 7px;border-radius:6px;font-size:11.5px;" onchange="s1UpdateField('${codigoEsc}','fechaFacturacion',this.value)"></td>
-      <td><select class="select-cultivo" style="width:120px;margin:0;" onchange="s1UpdateField('${codigoEsc}','statusCobrado',this.value)">${optsCobrado}</select></td>
+      <td>${s1BadgeStatusFact(r.statusFacturacion || 'Pendiente')}<div style="margin-top:3px;white-space:nowrap;">${accionesStatusFact}</div></td>
+      <td class="cfg-detail">${htmlEscape(r.nFactura)||'—'}</td>
+      <td class="cfg-detail">${r.fechaFacturacion||'—'}</td>
+      <td>${s4BadgeStatusCobrado(r.statusCobrado)}</td>
       <td class="cfg-detail">${htmlEscape(r.preLiqCodigoActual||'—')}</td>
     </tr>`;
   }).join('')+'</tbody>';
@@ -16637,6 +16652,29 @@ function revertirPreliqSA(codigo){
   scheduleAutosave();
   renderAll();
 }
+// Pedido del usuario: "Status Cobrado" se quita de Seguimiento de Facturación (s4, ahora solo
+// lectura) y pasa a manejarse por GRUPO desde acá — refleja si TODOS los miembros de la
+// Pre-Liquidación ya están "Cobrado" (si alguno todavía no, se muestra "Pendiente": no se inventa
+// un estado "parcial" que el usuario no pidió).
+function s5GetCobradoStatus(codigo){
+  const miembros = state.serviciosLog.data.filter(r=>r.preLiqCodigoActual===codigo);
+  if(!miembros.length) return '';
+  return miembros.every(r=>r.statusCobrado==='Cobrado') ? 'Cobrado' : 'Pendiente';
+}
+function marcarCobradoPreliqSA(codigo){
+  const rec = state.preliqHistorialSA.find(p=>p.codigo===codigo);
+  if(!rec || rec.estado!=='FACTURADO') return;
+  state.serviciosLog.data.filter(r=>r.preLiqCodigoActual===codigo).forEach(r=>{ r.statusCobrado = 'Cobrado'; });
+  scheduleAutosave();
+  renderAll();
+}
+function revertirCobradoPreliqSA(codigo){
+  const rec = state.preliqHistorialSA.find(p=>p.codigo===codigo);
+  if(!rec) return;
+  state.serviciosLog.data.filter(r=>r.preLiqCodigoActual===codigo).forEach(r=>{ r.statusCobrado = 'Pendiente'; });
+  scheduleAutosave();
+  renderAll();
+}
 function populateS5ClienteFilter(){
   const clientes = Array.from(new Set(state.preliqHistorialSA.map(p=>p.cliente).filter(Boolean))).sort();
   if(state.s5_cliente_filter!=='TODOS' && !clientes.includes(state.s5_cliente_filter)) state.s5_cliente_filter = 'TODOS';
@@ -16687,19 +16725,25 @@ function renderS5(){
     table.innerHTML = '<tr><td class="empty-note">Aún no hay Pre-Liquidaciones generadas.</td></tr>';
     return;
   }
-  const thead = '<thead><tr><th>Código</th><th>Cliente</th><th>Fecha</th><th>N° Registros</th><th>Subtotal</th><th>IGV</th><th>Total</th><th>Estado</th><th>Acciones</th></tr></thead>';
+  const thead = '<thead><tr><th>Código</th><th>Cliente</th><th>Fecha</th><th>N° Registros</th><th>Subtotal</th><th>IGV</th><th>Total</th><th>Estado</th><th>Status Cobrado</th><th>Acciones</th></tr></thead>';
   const tbody = registros.map(p=>{
     const codigoEsc = jsAttrEscape(p.codigo);
     const estadoBadge = p.estado==='FACTURADO' ? '<span class="badge green">Facturado</span>'
       : p.estado==='REVERTIDA' ? '<span class="badge" style="background:#e3e3e3;color:#555;">Revertida</span>'
       : '<span class="badge" style="background:#cfe8ff;color:#0b5fa5;">Pre-Facturado</span>';
+    const cobradoStatus = s5GetCobradoStatus(p.codigo);
+    const cobradoBadge = p.estado==='FACTURADO' ? s4BadgeStatusCobrado(cobradoStatus) : '<span class="cfg-detail">—</span>';
     const accionesHtml = `<button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="verDetalleHistorialSAUI('${codigoEsc}')">Ver detalle</button> `+
       (p.estado==='PRE_FACTURADO' ? `
         <input type="text" id="s5-nfactura-${codigoEsc}" placeholder="N° Factura" style="width:90px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:3px 6px;border-radius:5px;font-size:11px;">
         <input type="date" id="s5-fecha-${codigoEsc}" style="width:120px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:3px 6px;border-radius:5px;font-size:11px;">
         <button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="marcarFacturadoPreliqSAUI('${codigoEsc}')">Marcar Facturado</button>
         <button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="revertirPreliqSA('${codigoEsc}')">Volver a Pendiente</button>`
-        : p.estado==='FACTURADO' ? `<button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="revertirPreliqSA('${codigoEsc}')">Volver a Pendiente</button>` : '');
+        : p.estado==='FACTURADO' ? `<button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="revertirPreliqSA('${codigoEsc}')">Volver a Pendiente</button> `+
+          (cobradoStatus==='Cobrado'
+            ? `<button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="revertirCobradoPreliqSA('${codigoEsc}')">Revertir cobro</button>`
+            : `<button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="marcarCobradoPreliqSA('${codigoEsc}')">Marcar Cobrado</button>`)
+        : '');
     return `<tr>
       <td style="text-align:left;">${htmlEscape(p.codigo)}</td>
       <td style="text-align:left;">${htmlEscape(p.cliente)}</td>
@@ -16709,6 +16753,7 @@ function renderS5(){
       <td>${fmtMonedaSE(p.igv,p.moneda,2)}</td>
       <td>${fmtMonedaSE(p.total,p.moneda,2)}</td>
       <td>${estadoBadge}</td>
+      <td>${cobradoBadge}</td>
       <td>${accionesHtml}</td>
     </tr>`;
   }).join('');
