@@ -665,6 +665,7 @@ body.pre-auth #sidebar, body.pre-auth #main{display:none;}
         <div class="nav-subitem" data-view="s3"><span class="dot"></span>Resumen</div>
         <div class="nav-subitem" data-view="s1"><span class="dot"></span>Registro de Servicios</div>
         <div class="nav-subitem" data-view="s4"><span class="dot"></span>Seguimiento de Facturación</div>
+        <div class="nav-subitem" data-view="s5"><span class="dot"></span>Historial de Pre-Liquidaciones</div>
         <div class="nav-subitem" data-view="s2"><span class="dot"></span>Catálogos</div>
       </div>
     </div>
@@ -1905,8 +1906,58 @@ body.pre-auth #sidebar, body.pre-auth #main{display:none;}
 
     <datalist id="s1-datalist-servicios"></datalist>
 
+    <!-- Pedido del usuario: agrupar varios registros "Pendiente" (de UN cliente, elegido arriba en
+         "Todos los clientes") en una Pre-Liquidación propia — mismo patrón que Bajo Rendimiento/
+         Sobre Estadía (ver view-f1/view-g1). -->
+    <div class="toolbar" style="margin-bottom:14px;">
+      <span id="s4-selection-summary" style="font-size:12px;color:var(--text-dim);"></span>
+      <button class="btn small secondary" id="s4-select-all">Seleccionar todos (pendientes)</button>
+      <button class="btn small secondary" id="s4-select-all-filtrados">Seleccionar todos (filtrados)</button>
+      <button class="btn small secondary" id="s4-select-none">Quitar selección</button>
+      <button class="btn small" id="s4-generar-preliq" style="margin-left:auto;">🧾 Generar Pre</button>
+    </div>
+    <div id="s4-preliq-error" style="color:var(--red);font-size:12px;margin:-8px 0 14px 0;"></div>
+
     <div id="s4-msg" style="font-size:12px;color:var(--text-dim);margin-bottom:10px;"></div>
     <div class="table-wrap"><table id="s4-table"></table></div>
+
+    <!-- Vista previa de la Pre-Liquidación recién generada -->
+    <div id="s4-preliq-preview" style="display:none;margin-top:24px;border:1px solid var(--border);border-radius:8px;overflow:hidden;">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--bg3);border-bottom:1px solid var(--border);">
+        <b style="font-size:13px;">Vista previa — Pre-Liquidación Servicios Adicionales</b>
+        <button class="btn small secondary" id="s4-preliq-close">Cerrar</button>
+      </div>
+      <div id="s4-preliq-content" style="padding:16px;"></div>
+    </div>
+  </div>
+
+  <!-- CONTROL DE SERVICIOS ADICIONALES — HISTORIAL DE PRE-LIQUIDACIONES (vista "s5") -->
+  <div class="slide" id="view-s5">
+    <h2 class="title">Historial de Pre-Liquidaciones — Servicios Adicionales</h2>
+    <p class="subtitle">Un registro por cada Pre-Liquidación generada en "Seguimiento de Facturación", con sus registros incluidos. "Marcar Facturado" y "Volver a Pendiente" se aplican aquí a la Pre-Liquidación completa, no registro por registro.</p>
+
+    <div class="toolbar" style="margin-bottom:14px;flex-wrap:wrap;">
+      <select class="select-cultivo" id="s5-cliente-filter" style="width:220px;margin:0;"></select>
+      <select class="select-cultivo" id="s5-estado-filter" style="width:170px;margin:0;"></select>
+      <input type="text" id="s5-filtro-texto" placeholder="Buscar código o cliente..." style="width:220px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:7px 9px;border-radius:6px;font-size:12.5px;">
+      <label style="font-size:11px;color:var(--text-dim);display:flex;align-items:center;gap:6px;">Desde
+        <input type="date" id="s5-fecha-desde" style="height:32px;border:1px solid var(--border);border-radius:6px;padding:0 8px;font-size:12.5px;">
+      </label>
+      <label style="font-size:11px;color:var(--text-dim);display:flex;align-items:center;gap:6px;">Hasta
+        <input type="date" id="s5-fecha-hasta" style="height:32px;border:1px solid var(--border);border-radius:6px;padding:0 8px;font-size:12.5px;">
+      </label>
+      <button class="btn small secondary" id="s5-fecha-clear">Quitar fechas</button>
+    </div>
+
+    <div class="table-wrap"><table id="s5-table" class="detalle-table"></table></div>
+
+    <div id="s5-detalle-preview" style="display:none;margin-top:24px;border:1px solid var(--border);border-radius:8px;overflow:hidden;">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--bg3);border-bottom:1px solid var(--border);">
+        <b style="font-size:13px;">Detalle de la Pre-Liquidación</b>
+        <button class="btn small secondary" id="s5-detalle-close">Cerrar</button>
+      </div>
+      <div id="s5-detalle-content" style="padding:16px;"></div>
+    </div>
   </div>
 
   <!-- CONTROL DE SERVICIOS ADICIONALES — CATÁLOGOS (Cliente / Producto / Servicio Adicional) -->
@@ -4180,6 +4231,21 @@ const state = {
   // Adicionales L2) de una carga recién parseada, antes de guardarla: {distintos:[{raw,count}],
   // filas:[...]} o null si no hay ninguna carga pendiente de confirmar. Solo UI, no se persiste.
   s1_uploadPendiente: null,
+
+  // Pedido del usuario: agrupar varios registros de "Seguimiento de Facturación" (s4) en una
+  // Pre-Liquidación propia, igual que ya existe para Bajo Rendimiento (f1/f6) y Sobre Estadía
+  // (g1/g4) — mismo patrón: un cliente a la vez, selección manual por checkbox, "Generar Pre"
+  // arma el documento (subtotal/IGV/total) y lo deja como un registro propio en el Historial
+  // (vista s5), donde "Marcar Facturado"/"Volver a Pendiente" actúan sobre el grupo COMPLETO.
+  preliqCountersSA: {}, // mismo patrón que preliqCounters/preliqCountersSobreEstadia, numeración propia ("SA 001-000001")
+  preliqHistorialSA: [],
+  s4_selected: {}, // codigo -> true/false (default true si no está presente y el registro es seleccionable)
+  s4_preliq: null, // Pre-Liquidación recién generada, para la vista previa en pantalla
+  s5_cliente_filter: 'TODOS',
+  s5_estado_filter: 'TODOS',
+  s5_texto: '',
+  s5_fecha_desde: '',
+  s5_fecha_hasta: '',
 };
 
 function ovKey(c,f){return c+'||'+f;}
@@ -4558,6 +4624,7 @@ const MODULOS_ASIGNABLES = [
   {key:'s3', label:'Resumen', grupo:'Control de Servicios Adicionales'},
   {key:'s1', label:'Registro de Servicios', grupo:'Control de Servicios Adicionales'},
   {key:'s4', label:'Seguimiento de Facturación', grupo:'Control de Servicios Adicionales'},
+  {key:'s5', label:'Historial de Pre-Liquidaciones', grupo:'Control de Servicios Adicionales'},
   {key:'s2', label:'Catálogos', grupo:'Control de Servicios Adicionales'},
   {key:'h1', label:'Registro', grupo:'Almacenamiento de Materiales'},
   {key:'h2', label:'Configuración', grupo:'Almacenamiento de Materiales'},
@@ -4888,7 +4955,7 @@ const FACTURACIONES_HEADERS = ['producto','cliente','fuc','anio','semana','codig
 //    registro sin Manual todavía no tiene un monto confirmado, solo la sugerencia del Calculado.
 //  - Cobro: Manual si existe; si no, Calculado. Es el único monto que usan el Resumen (s3), el KPI
 //    "Facturado (real)" y la exportación — "este es el dato que se toma para facturar".
-const SERVICIOSLOG_HEADERS = ['codigo','origen','anio','semana','fDespacho','fcl','cliente','servicio','producto','presentacion','nCajas','observacion','factor','statusFacturacion','nFactura','importeManual','fechaFacturacion','statusCobrado','observaciones','fechaRegistro','usuarioRegistro'];
+const SERVICIOSLOG_HEADERS = ['codigo','origen','anio','semana','fDespacho','fcl','cliente','servicio','producto','presentacion','nCajas','observacion','factor','statusFacturacion','nFactura','importeManual','fechaFacturacion','statusCobrado','observaciones','fechaRegistro','usuarioRegistro','preLiqCodigoActual','preLiqHistorialJSON'];
 const CONFIG_PORTAL_KEYS = ['formatosData','overrides','cultivosOrder','cultivoLabels','adminParams','adminCF','adminDriver','clientesPorUN','tarifasCliente','tarifasClientePeriodos','preliqCounters','preliqCountersSobreEstadia','preliqCountersAlmacenamiento','serviciosAdicionales','serviciosFrio','serviciosRawMap','s1Clientes','s1Productos','s1Servicios','s1ClienteTipo','s1Tarifas'];
 
 /* ============================================================
@@ -5184,6 +5251,7 @@ async function loadPersistedState(){
           apiGet({action:'getSheet', sheet:'AlmacenamientoTarifas'}),
           apiGet({action:'getSheet', sheet:'PreLiquidacionesBR'}),
           apiGet({action:'getSheet', sheet:'PreLiquidacionesSE'}),
+          apiGet({action:'getSheet', sheet:'PreLiquidacionesSA'}),
         ]);
         ultimoError = null;
         break;
@@ -5193,7 +5261,7 @@ async function loadPersistedState(){
       }
     }
     if(ultimoError) throw ultimoError;
-    const [cfgResp, factResp, configsResp, clientesInfoResp, serviciosLogResp, exportableSistemaResp, sobreEstadiaResp, sobreEstadiaConfigResp, almCiclosResp, almDiasLibresResp, almTarifasResp, preliqHistBRResp, preliqHistSEResp] = resultados;
+    const [cfgResp, factResp, configsResp, clientesInfoResp, serviciosLogResp, exportableSistemaResp, sobreEstadiaResp, sobreEstadiaConfigResp, almCiclosResp, almDiasLibresResp, almTarifasResp, preliqHistBRResp, preliqHistSEResp, preliqHistSAResp] = resultados;
 
     if(cfgResp && cfgResp.ok && cfgResp.rows && cfgResp.rows.length){
       // Cada "clave" puede venir partida en varias filas (ver buildConfigPortalRows): se
@@ -5294,6 +5362,13 @@ async function loadPersistedState(){
       state.preliqHistorialSE = preliqHistSEResp.rows.map(parsePreliqHistorialSERow).filter(Boolean)
         .sort((a,b)=> String(b.codigo).localeCompare(String(a.codigo)));
     }
+    // Historial de Pre-Liquidaciones de Servicios Adicionales (s5) — feature nueva, sin datos
+    // previos que migrar (a diferencia de BR/SE, que sí tuvieron una migración retroactiva la
+    // primera vez que se introdujo este Historial).
+    if(preliqHistSAResp && preliqHistSAResp.ok && preliqHistSAResp.rows){
+      state.preliqHistorialSA = preliqHistSAResp.rows.map(parsePreliqHistorialSARow).filter(Boolean)
+        .sort((a,b)=> String(b.codigo).localeCompare(String(a.codigo)));
+    }
     // Migración única: reconstruye retroactivamente el Historial a partir de lo que ya se había
     // generado ANTES de que este Historial existiera (ver el comentario de cada función) — se
     // frena sola en cuanto el Historial deja de estar vacío (es decir, en cuanto se guarde al
@@ -5324,6 +5399,10 @@ async function loadPersistedState(){
       // fila agregada por alguien más (y cualquiera que sí esté pero ya no tengamos localmente, es
       // una que este navegador borró a propósito).
       try{ if(def.keyField) __lastSyncedRowKeys[def.sheet] = new Set(def.getLocalRows().map(r=>rowMergeKey(r[def.keyField]))); }catch(e){}
+      // Idem, pero el CONTENIDO de cada fila (ver mergeRowSheetBeforeSave) -- recién leímos el
+      // Sheet, así que esto es "lo último sincronizado" fila por fila, para poder detectar más
+      // adelante si alguien más cambió una fila que este navegador no tocó.
+      try{ if(def.keyField) __lastSyncedRowSnapshot[def.sheet] = snapshotRowsByKey(def.keyField, def.getLocalRows()); }catch(e){}
     });
     // Misma idea, pero por CLAVE de ConfiguracionPortal (ver registrarCambiosConfigPortal): recién
     // leímos el Sheet, así que esto es "lo último conocido como guardado" — de acá en adelante,
@@ -5448,27 +5527,61 @@ function migrarHistorialPreliqSE(){
 
 /* Botón "Actualizar datos": por si otro usuario subió información nueva al Sheet mientras esta
    pestaña estaba abierta. Vuelve a leer todo desde el Sheet y re-renderiza el módulo actual,
-   sin recargar la página ni perder filtros/selecciones (a diferencia de un F5). */
-document.getElementById('btn-refresh-data').addEventListener('click', async ()=>{
-  if(!state.auth.loggedIn) return;
+   sin recargar la página ni perder filtros/selecciones (a diferencia de un F5).
+   Factorizada aparte (actualizarDatosDesdeServidor) para poder reusarla también de forma
+   automática (ver el listener de "visibilitychange" más abajo) sin duplicar esta lógica. */
+let __actualizandoDatos = false;
+async function actualizarDatosDesdeServidor(){
+  if(!state.auth.loggedIn || __actualizandoDatos) return;
+  __actualizandoDatos = true;
   const btn = document.getElementById('btn-refresh-data');
-  btn.disabled = true; btn.textContent = '⟳ Actualizando...';
-  // Bug reportado por el usuario ("subo el Excel de Sobre Estadía, se ve, pero al actualizar
-  // desaparece"): si había un cambio local esperando el debounce de 1.5s (scheduleAutosave) — o
-  // un guardado que ya estaba en camino — y se usaba "Actualizar datos" antes de que terminara de
-  // aplicarse del lado del servidor, loadPersistedState() traía de vuelta la foto VIEJA del Sheet
-  // (sin ese cambio) y la pisaba encima de la data en memoria, haciéndolo "desaparecer" sin que
-  // realmente se hubiera perdido — solo que todavía no se había guardado. Se fuerza a que
-  // cualquier guardado pendiente o en curso termine de aplicarse ANTES de releer el Sheet, para
-  // cualquier módulo (no solo Sobre Estadía): si no había nada pendiente, persistAll() es
-  // prácticamente gratis (cada pestaña se salta sola por firma sin cambios — ver sendAndVerifySheet).
-  clearTimeout(__autosaveTimer);
-  if(__persistAllInFlight) await __persistAllInFlight;
-  await persistAll();
-  await loadPersistedState();
-  __skipNextAutosave = true;
-  renderAll();
-  btn.disabled = false; btn.textContent = '⟳ Actualizar datos';
+  const textoOriginal = btn ? btn.textContent : null;
+  if(btn){ btn.disabled = true; btn.textContent = '⟳ Actualizando...'; }
+  try{
+    // Bug reportado por el usuario ("subo el Excel de Sobre Estadía, se ve, pero al actualizar
+    // desaparece"): si había un cambio local esperando el debounce de 1.5s (scheduleAutosave) — o
+    // un guardado que ya estaba en camino — y se usaba "Actualizar datos" antes de que terminara de
+    // aplicarse del lado del servidor, loadPersistedState() traía de vuelta la foto VIEJA del Sheet
+    // (sin ese cambio) y la pisaba encima de la data en memoria, haciéndolo "desaparecer" sin que
+    // realmente se hubiera perdido — solo que todavía no se había guardado. Se fuerza a que
+    // cualquier guardado pendiente o en curso termine de aplicarse ANTES de releer el Sheet, para
+    // cualquier módulo (no solo Sobre Estadía): si no había nada pendiente, persistAll() es
+    // prácticamente gratis (cada pestaña se salta sola por firma sin cambios — ver sendAndVerifySheet).
+    clearTimeout(__autosaveTimer);
+    if(__persistAllInFlight) await __persistAllInFlight;
+    await persistAll();
+    await loadPersistedState();
+    __skipNextAutosave = true;
+    renderAll();
+  } finally {
+    __actualizandoDatos = false;
+    if(btn){ btn.disabled = false; btn.textContent = textoOriginal; }
+  }
+}
+document.getElementById('btn-refresh-data').addEventListener('click', actualizarDatosDesdeServidor);
+
+// Bug real reportado por el usuario: "cuando Gabriela hace un cambio, no se refleja para Irina" —
+// aparte de la protección de mergeRowSheetBeforeSave (que ya evita que un guardado de Irina PISE
+// el cambio de Gabriela), si Irina se queda solo MIRANDO el portal sin editar nada, nunca dispara
+// ningún guardado propio — y sin eso, nada vuelve a leer el Sheet hasta que ella misma recargue o
+// toque "Actualizar datos" a mano. La mayoría de las veces que esto pasa de verdad es porque Irina
+// tuvo la pestaña en segundo plano (otra ventana, otra pestaña del navegador) un rato y volvió a
+// ella — así que, igual que cualquier app que se precie (Gmail, Sheets, etc.), se refresca solo
+// cuando la pestaña vuelve a ponerse visible después de haber estado oculta, sin que el usuario
+// tenga que acordarse de nada. No se hace con un intervalo fijo corriendo todo el tiempo (sondear
+// el servidor cada pocos segundos aunque nadie esté mirando sería un gasto de cuota de Apps Script
+// sin ningún beneficio real) — solo en la transición oculta -> visible, que es exactamente el
+// momento en que de verdad puede haber algo nuevo que esta pestaña se perdió. Se espera al menos
+// 20s desde el último refresco (propio o automático) para no disparar de más si el usuario anda
+// cambiando de pestaña seguido.
+let __ultimaActualizacionAutomatica = Date.now();
+document.addEventListener('visibilitychange', ()=>{
+  if(document.visibilityState !== 'visible') return;
+  if(!state.auth.loggedIn) return;
+  const ahora = Date.now();
+  if(ahora - __ultimaActualizacionAutomatica < 20000) return;
+  __ultimaActualizacionAutomatica = ahora;
+  actualizarDatosDesdeServidor();
 });
 
 // Google Sheets no permite más de 50.000 caracteres por celda. El Tarifario completo
@@ -5622,6 +5735,10 @@ function serviciosLogRowToSheetRow(r){
     importeManual: (r.importeManual!=null && r.importeManual!=='') ? r.importeManual : '',
     fechaFacturacion:r.fechaFacturacion||'', statusCobrado:r.statusCobrado||'', observaciones:r.observaciones||'',
     fechaRegistro:r.fechaRegistro||'', usuarioRegistro:r.usuarioRegistro||'',
+    // Pedido del usuario: agrupar varios registros en una Pre-Liquidación propia (ver s4/s5,
+    // mismo patrón que preLiqCodigoActual/preLiqHistorialJSON de Facturaciones/SobreEstadiaData).
+    preLiqCodigoActual: r.preLiqCodigoActual || '',
+    preLiqHistorialJSON: JSON.stringify(r.preLiqHistorial||[]),
   };
 }
 function buildServiciosLogRows(){
@@ -5640,6 +5757,15 @@ function buildPreliqHistorialBRRows(){
 }
 function buildPreliqHistorialSERows(){
   return state.preliqHistorialSE.map(p=>({
+    codigo: p.codigo, cliente: p.cliente, fechaEmision: p.fechaEmision||'', estado: p.estado||'PRE_FACTURADO',
+    nItems: p.nItems||0, moneda: p.moneda||'USD', subtotal: p.subtotal||0, igv: p.igv||0, total: p.total||0,
+    datosJSON: JSON.stringify(p.datos||{}),
+  }));
+}
+// "Historial de Pre-Liquidaciones — Servicios Adicionales" (s5) — mismo patrón exacto que
+// buildPreliqHistorialSERows (Sobre Estadía), ver su comentario.
+function buildPreliqHistorialSARows(){
+  return state.preliqHistorialSA.map(p=>({
     codigo: p.codigo, cliente: p.cliente, fechaEmision: p.fechaEmision||'', estado: p.estado||'PRE_FACTURADO',
     nItems: p.nItems||0, moneda: p.moneda||'USD', subtotal: p.subtotal||0, igv: p.igv||0, total: p.total||0,
     datosJSON: JSON.stringify(p.datos||{}),
@@ -5789,6 +5915,8 @@ function parseServiciosLogRow(r){
   if(!r.codigo) return null;
   const importeManualNuevo = r.importeManual!=null && r.importeManual!=='' ? Number(r.importeManual) : null;
   const importeViejo = r.importe!=null && r.importe!=='' ? Number(r.importe) : null;
+  let preLiqHistorial = [];
+  try{ preLiqHistorial = JSON.parse(r.preLiqHistorialJSON||'[]'); }catch(e){}
   return {
     codigo:r.codigo, origen:r.origen||'',
     anio: r.anio!=null && r.anio!=='' ? Number(r.anio) : null,
@@ -5803,6 +5931,8 @@ function parseServiciosLogRow(r){
     fechaFacturacion: r.fechaFacturacion ? fechaAnioRazonable(soloFecha(r.fechaFacturacion)) : '',
     statusCobrado:r.statusCobrado||'', observaciones:r.observaciones||'',
     fechaRegistro:r.fechaRegistro||'', usuarioRegistro:r.usuarioRegistro||'',
+    preLiqCodigoActual: r.preLiqCodigoActual || '',
+    preLiqHistorial,
   };
 }
 function parsePreliqHistorialBRRow(r){
@@ -5820,6 +5950,23 @@ function parsePreliqHistorialBRRow(r){
   };
 }
 function parsePreliqHistorialSERow(r){
+  if(!r.codigo) return null;
+  let datos = {};
+  try{ datos = JSON.parse(r.datosJSON||'{}'); }catch(e){}
+  return {
+    codigo: r.codigo, cliente: r.cliente||'', fechaEmision: r.fechaEmision||'',
+    estado: r.estado||'PRE_FACTURADO',
+    nItems: r.nItems!=null && r.nItems!=='' ? Number(r.nItems) : 0,
+    moneda: r.moneda==='PEN' ? 'PEN' : 'USD',
+    subtotal: r.subtotal!=null && r.subtotal!=='' ? Number(r.subtotal) : 0,
+    igv: r.igv!=null && r.igv!=='' ? Number(r.igv) : 0,
+    total: r.total!=null && r.total!=='' ? Number(r.total) : 0,
+    datos,
+  };
+}
+// Mismo patrón que parsePreliqHistorialSERow, para el Historial de Pre-Liquidaciones de
+// Servicios Adicionales (s5).
+function parsePreliqHistorialSARow(r){
   if(!r.codigo) return null;
   let datos = {};
   try{ datos = JSON.parse(r.datosJSON||'{}'); }catch(e){}
@@ -5947,6 +6094,7 @@ const PERSIST_SHEET_DEFS = [
   { sheet:'AlmacenamientoTarifas', headers:['id','cliente','tarifaMensual','vigenciaDesde','moneda'], build: buildAlmacenamientoTarifasRows, keyField:'id', parseRow: parseAlmacenamientoTarifaRow, ...arrAccess(()=>state.almacenamiento.tarifaConfigs, v=>{state.almacenamiento.tarifaConfigs=v;}) },
   { sheet:'PreLiquidacionesBR', headers:['codigo','cliente','fechaEmision','estado','nItems','subtotal','igv','total','datosJSON'], build: buildPreliqHistorialBRRows, keyField:'codigo', parseRow: parsePreliqHistorialBRRow, ...arrAccess(()=>state.preliqHistorialBR, v=>{state.preliqHistorialBR=v;}) },
   { sheet:'PreLiquidacionesSE', headers:['codigo','cliente','fechaEmision','estado','nItems','moneda','subtotal','igv','total','datosJSON'], build: buildPreliqHistorialSERows, keyField:'codigo', parseRow: parsePreliqHistorialSERow, ...arrAccess(()=>state.preliqHistorialSE, v=>{state.preliqHistorialSE=v;}) },
+  { sheet:'PreLiquidacionesSA', headers:['codigo','cliente','fechaEmision','estado','nItems','moneda','subtotal','igv','total','datosJSON'], build: buildPreliqHistorialSARows, keyField:'codigo', parseRow: parsePreliqHistorialSARow, ...arrAccess(()=>state.preliqHistorialSA, v=>{state.preliqHistorialSA=v;}) },
 ];
 const EXPORTABLESISTEMA_HEADERS = ['codigo','anio','producto','exportador','fuc','tipoCaja','kgExportados'];
 /* Bug real reportado por el usuario: "otro usuario agregó un nuevo tarifario y no lo veo desde mi
@@ -6035,7 +6183,45 @@ function snapshotConfigPortalKeys(){
 // protección (por clave); el resto de pestañas de PERSIST_SHEET_DEFS no la tenía — de ahí la
 // pérdida real.
 const __lastSyncedRowKeys = {};
+// __lastSyncedRowSnapshot[sheet] = Map(clave -> JSON.stringify de la fila, en forma "de app" (la
+// misma que devuelve def.parseRow/def.getLocalRows), tal como estaba la ÚLTIMA VEZ que ESTE
+// navegador la sincronizó de verdad con el servidor (carga inicial o guardado confirmado).
+//
+// Bug real reportado por el usuario: "cuando Gabriela hace un cambio, no se refleja para Irina" y,
+// peor, "Irina hace cambios pero no se guardan" (en realidad SÍ se guardaban — el problema era que
+// se REVERTÍAN poco después). Causa raíz: mergeRowSheetBeforeSave (arriba del todo, antes de este
+// cambio) solo protegía contra perder FILAS NUEVAS agregadas por otra persona ("nunca la
+// conocíamos: se adopta") — pero para una fila que AMBOS navegadores ya conocían, la respuesta era
+// siempre "nuestra copia local manda; no se mezcla campo a campo". Eso significa que si Gabriela
+// editaba un lote de Facturaciones (o cualquier fila de cualquier pestaña con keyField) y lo
+// guardaba, y LUEGO Irina — con ese mismo lote todavía en memoria tal como estaba ANTES del cambio
+// de Gabriela, sin haber recargado — hacía CUALQUIER otro guardado (aunque fuera de un lote
+// totalmente distinto, ya que cada guardado reescribe la pestaña ENTERA con todo lo que ese
+// navegador tenga en memoria), el guardado de Irina pisaba sin darse cuenta el cambio de Gabriela
+// con la versión vieja que Irina todavía tenía cargada. Por eso el cambio de Gabriela "no se
+// reflejaba" (nunca llegó a verse, o se vio un momento y luego volvió a lo de antes) y, si pasaba
+// al revés, el cambio de Irina "no se guardaba" (en realidad SÍ se guardó, pero el siguiente
+// guardado de Gabriela, con su propia foto vieja, lo revirtió).
+//
+// La corrección generaliza la misma idea que ya usaba ConfiguracionPortal por CLAVE
+// (__lastSyncedConfigPortalKeyJSON): para cada fila que YA conocíamos, se compara la versión
+// actual del servidor contra la foto de "lo último que sincronizamos" de ESA fila. Si cambió en el
+// servidor Y nuestra copia local sigue siendo igual a esa misma foto (osea: NOSOTROS no la tocamos
+// desde la última sincronización), se adopta la del servidor — es más nueva que la nuestra. Si
+// nuestra copia local SÍ cambió desde entonces, sigue ganando la local (mismo criterio de "el
+// guardado más reciente de quien la tocó de verdad gana" que ya regía), pero ese caso — dos
+// personas editando EXACTAMENTE la misma fila en la misma ventana de tiempo — es mucho más raro
+// que el caso que causaba el bug real: una persona editando una fila cualquiera mientras la otra
+// guarda algo sin relación.
+const __lastSyncedRowSnapshot = {};
 function rowMergeKey(v){ return String(v); }
+function snapshotRowsByKey(keyField, rows){
+  const map = new Map();
+  rows.forEach(r=>{
+    try{ map.set(rowMergeKey(r[keyField]), JSON.stringify(r)); }catch(e){}
+  });
+  return map;
+}
 async function mergeRowSheetBeforeSave(def){
   let resp;
   try{ resp = await apiGet({action:'getSheet', sheet:def.sheet}); }
@@ -6043,17 +6229,34 @@ async function mergeRowSheetBeforeSave(def){
   if(!resp || !resp.ok || !resp.rows) return false;
   const serverRows = resp.rows.map(def.parseRow).filter(Boolean);
   const localRows = def.getLocalRows();
-  const localKeys = new Set(localRows.map(r=>rowMergeKey(r[def.keyField])));
+  const localByKey = new Map(localRows.map(r=>[rowMergeKey(r[def.keyField]), r]));
   const conocidas = __lastSyncedRowKeys[def.sheet] || new Set();
+  const snapshotAnterior = __lastSyncedRowSnapshot[def.sheet] || new Map();
+  const nuevasLocalRows = localRows.slice();
+  const indexPorKey = new Map(nuevasLocalRows.map((r,i)=>[rowMergeKey(r[def.keyField]), i]));
   const aAdoptar = [];
+  let huboCambio = false;
   serverRows.forEach(r=>{
     const k = rowMergeKey(r[def.keyField]);
-    if(localKeys.has(k)) return; // ya la tenemos (nuestra copia local manda; no se mezcla campo a campo)
-    if(conocidas.has(k)) return; // la conocíamos y ya no está en local: la borramos a propósito, no se revive
-    aAdoptar.push(r); // nunca la conocíamos: alguien más la agregó mientras tanto -> se adopta
+    if(!localByKey.has(k)){
+      if(conocidas.has(k)) return; // la conocíamos y ya no está en local: la borramos a propósito, no se revive
+      aAdoptar.push(r); // nunca la conocíamos: alguien más la agregó mientras tanto -> se adopta
+      huboCambio = true;
+      return;
+    }
+    // Ya la conocíamos de antes: ¿el servidor tiene una versión distinta a la que nosotros
+    // teníamos la última vez que sincronizamos, Y nosotros no la tocamos desde entonces? -> alguien
+    // más la cambió mientras tanto; se adopta esa versión más nueva en vez de pisarla.
+    const serverJSON = JSON.stringify(r);
+    const baseJSON = snapshotAnterior.get(k);
+    if(baseJSON===undefined || serverJSON===baseJSON) return; // sin base para comparar, o el servidor no cambió: nada que hacer
+    const miJSON = JSON.stringify(localByKey.get(k));
+    if(miJSON!==baseJSON) return; // nosotros SÍ la cambiamos desde la última sincronización -> la nuestra sigue ganando
+    const idx = indexPorKey.get(k);
+    if(idx!=null){ nuevasLocalRows[idx] = r; huboCambio = true; }
   });
-  if(!aAdoptar.length) return false;
-  def.setLocalRows(localRows.concat(aAdoptar));
+  if(!huboCambio) return false;
+  def.setLocalRows(aAdoptar.length ? nuevasLocalRows.concat(aAdoptar) : nuevasLocalRows);
   return true;
 }
 // Arma lo que haría falta guardar para UNA pestaña (rows/firma/foto), sin mandar nada todavía —
@@ -6066,6 +6269,11 @@ async function mergeRowSheetBeforeSave(def){
 async function buildPendingSave(def){
   let rows = def.build();
   let sig = signatureFor(rows);
+  // Foto por fila (ver mergeRowSheetBeforeSave/__lastSyncedRowSnapshot) de lo que este navegador
+  // tiene AHORA en memoria para esta pestaña — tomada en el mismo instante síncrono que "rows",
+  // por la misma razón que fotoAlEnviar más abajo (nunca después de un await, para no quedar
+  // marcando como "sincronizado" algo que todavía no viajó de verdad).
+  let localRowsAlEnviar = def.keyField ? def.getLocalRows() : null;
   // Bug real reportado por el usuario en la lámina "Tarifario" (l7): al escribir el % de Margen
   // de varios formatos seguidos (uno tras otro, como en una planilla), con Enter o al pasar al
   // siguiente campo, a los pocos segundos se borraba lo que ya había escrito — incluso el valor
@@ -6112,13 +6320,14 @@ async function buildPendingSave(def){
       renderAll();
       rows = def.build();
       sig = signatureFor(rows);
+      localRowsAlEnviar = def.getLocalRows(); // junto con el rebuild de arriba, mismo instante
       if(sig!==null && __lastSavedSignature[def.sheet]===sig) return { sheet: def.sheet, skip: true };
     }
   }
   // Ya NO se manda acá mismo (ver sendBatchAndVerify más abajo): persistAll junta los
   // "pendientes" de TODAS las pestañas dirty con buildPendingSave y los manda juntos, en UN
   // solo "saveSheets", en vez de que cada pestaña disparara su propio "saveSheet" por separado.
-  return { sheet: def.sheet, headers: def.headers, rows, sig, sigAnterior, fotoAlEnviar, keyField: def.keyField, skip: false };
+  return { sheet: def.sheet, headers: def.headers, rows, sig, sigAnterior, fotoAlEnviar, localRowsAlEnviar, keyField: def.keyField, skip: false };
 }
 // Manda, en UNA sola petición "saveSheets" (ver Code.gs), TODAS las pestañas que
 // buildPendingSave() determinó que de verdad cambiaron — en vez de un "saveSheet" por pestaña.
@@ -6160,6 +6369,13 @@ async function sendBatchAndVerify(pendientes){
       // decidir si una fila ajena es una adopción (nunca la conocimos) o una de nuestras propias
       // eliminaciones (la conocíamos y ya no está).
       __lastSyncedRowKeys[p.sheet] = new Set(p.rows.map(r=>rowMergeKey(r[p.keyField])));
+      // Y la foto del CONTENIDO de cada fila (ver __lastSyncedRowSnapshot): se usa
+      // p.localRowsAlEnviar (lo que de verdad se mandó, en forma "de app" — ver la nota larga
+      // junto a buildPendingSave), nunca def.getLocalRows() en vivo, por la misma razón de fondo
+      // que fotoAlEnviar/ConfiguracionPortal: podría haber cambiado más durante el await.
+      if(p.localRowsAlEnviar){
+        __lastSyncedRowSnapshot[p.sheet] = snapshotRowsByKey(p.keyField, p.localRowsAlEnviar);
+      }
     }
     // Historial de cambios: ConfiguracionPortal se maneja aparte, por clave (ver
     // registrarCambiosConfigPortal, llamado desde persistAll) — mucho más preciso que un solo
@@ -14291,6 +14507,26 @@ function nextPreliqCodigoSobreEstadia(){
   state.preliqCountersSobreEstadia[anio] = actual + 1;
   return 'SE 001-'+String(state.preliqCountersSobreEstadia[anio]).padStart(6,'0');
 }
+// Mismo arreglo que sincronizarContadorPreliqDesdeServidor (Bajo Rendimiento, ver su comentario):
+// el contador local de ESTE navegador puede estar desactualizado si otra sesión generó una
+// Pre-Liquidación de Sobre Estadía mientras tanto — se trae el máximo real del servidor justo
+// antes de asignar el próximo código, para no repetir uno ya usado.
+async function sincronizarContadorPreliqSEDesdeServidor(){
+  try{
+    const resp = await apiGet({action:'getSheet', sheet:'PreLiquidacionesSE'});
+    if(!resp || !resp.ok || !resp.rows) return;
+    let max = 0;
+    resp.rows.forEach(r=>{
+      const m = /SE 001-(\d+)/.exec(r.codigo||'');
+      if(m) max = Math.max(max, parseInt(m[1],10));
+    });
+    const anio = new Date().getFullYear();
+    state.preliqCountersSobreEstadia[anio] = Math.max(state.preliqCountersSobreEstadia[anio]||0, max);
+  }catch(e){
+    // Sin conexión momentánea: se sigue con el contador local tal cual estaba, antes que bloquear
+    // la generación por completo.
+  }
+}
 function buildPreLiquidacionSE(){
   if(state.g1_cliente==='TODOS'){
     return {error:'Selecciona un cliente específico (arriba, en el filtro) para generar la Pre-Liquidación.'};
@@ -14407,11 +14643,18 @@ function renderHistorialDetalleSE(preliq){
   content.dataset.codigo = preliq.codigo||''; // para que "Descargar Excel" sepa cuál registro exportar
   document.getElementById('g4-detalle-preview').scrollIntoView({behavior:'smooth', block:'start'});
 }
-document.getElementById('g1-generar-preliq').addEventListener('click', ()=>{
+document.getElementById('g1-generar-preliq').addEventListener('click', async ()=>{
   const errEl = document.getElementById('g1-preliq-error');
   errEl.textContent = '';
   const preliq = buildPreLiquidacionSE();
   if(preliq.error){ errEl.textContent = preliq.error; return; }
+  const btn = document.getElementById('g1-generar-preliq');
+  const textoOriginalBtn = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Verificando...';
+  await sincronizarContadorPreliqSEDesdeServidor();
+  btn.disabled = (state.g1_cliente==='TODOS');
+  btn.textContent = textoOriginalBtn;
   const codigo = nextPreliqCodigoSobreEstadia();
   preliq.codigo = codigo;
   preliq.items.forEach(x=>{
@@ -16078,6 +16321,11 @@ function renderS1(){
 // "Seguimiento de Facturación": la misma información, con status de facturación/cobro e importe
 // editables por fila; sin Acciones de Editar/Eliminar — los datos del propio servicio (cliente,
 // servicio, cajas, etc.) solo se editan desde "Registro de Servicios".
+// Pedido del usuario: poder agrupar varios registros "Pendiente" en una Pre-Liquidación — mismo
+// criterio de "seleccionable" que Bajo Rendimiento/Sobre Estadía (ver renderF1/renderG1): se
+// muestra el checkbox en todo registro Pendiente (tenga o no Cobro calculable todavía), y recién al
+// generar (buildPreLiquidacionSA) se filtra a los que sí tienen Cobro>0.
+function s4IsSelectable(r){ return r.statusFacturacion==='Pendiente'; }
 function renderS4(){
   scheduleAutosave();
   const filas = s4FilasFiltradas();
@@ -16094,6 +16342,14 @@ function renderS4(){
     <div class="kpi"><div class="lbl">Cobro total</div><div class="val green">${fmtUSD(totalReal,2)}</div></div>
     <div class="kpi"><div class="lbl">Sin Cobro (ni tarifa ni manual)</div><div class="val red">${pendientesFacturar}</div></div>`;
 
+  const isSelected = r=> state.s4_selected[r.codigo]!==false;
+  const seleccionados = filas.filter(r=>s4IsSelectable(r) && isSelected(r));
+  const montoSeleccionado = seleccionados.reduce((s,r)=>s+(importeDeRegistro(r).valor||0),0);
+  document.getElementById('s4-selection-summary').textContent =
+    seleccionados.length+' registro(s) seleccionado(s) · '+fmtUSD(montoSeleccionado,2);
+  const selCliente = document.getElementById('s4-filtro-cliente');
+  document.getElementById('s4-generar-preliq').disabled = (!selCliente || selCliente.value==='TODOS' || !seleccionados.length);
+
   const table = document.getElementById('s4-table');
   if(!filas.length){
     table.innerHTML = '<tbody><tr><td class="empty-note">'+(state.serviciosLog.data.length ? 'Ningún registro coincide con los filtros.' : 'Aún no hay registros. Usa "Registro de Servicios" o "Importar Excel" para empezar.')+'</td></tr></tbody>';
@@ -16103,7 +16359,7 @@ function renderS4(){
   // hay calculado y no hay manual que coja el calculado. Si hay manual que priorice el manual. Al
   // final la columna de Cobro toma según la regla y este es el dato que se toma para facturar" —
   // reemplaza la única columna "Importe" de antes por estas 3 (ver importeDeRegistro/s1Calculado).
-  const thead = '<thead><tr><th>Semana</th><th>F. Despacho</th><th>N° Contenedor</th><th>Status Contenedor</th><th>Cliente</th><th>CPF/Tercero</th><th>Servicio</th><th>Producto</th><th>Presentación</th><th>N° Cajas</th><th>Observación</th><th>Calculado</th><th>Manual</th><th>Cobro</th><th>Status Facturación</th><th>N° Factura</th><th>Fecha Facturación</th><th>Status Cobrado</th></tr></thead>';
+  const thead = '<thead><tr><th></th><th>Semana</th><th>F. Despacho</th><th>N° Contenedor</th><th>Status Contenedor</th><th>Cliente</th><th>CPF/Tercero</th><th>Servicio</th><th>Producto</th><th>Presentación</th><th>N° Cajas</th><th>Observación</th><th>Calculado</th><th>Manual</th><th>Cobro</th><th>Status Facturación</th><th>N° Factura</th><th>Fecha Facturación</th><th>Status Cobrado</th><th>Pre-Liquidación</th></tr></thead>';
   const STATUS_FACT_OPCIONES = ['Pendiente','Pre-Facturado','Facturado','No se Factura','Exonerado'];
   const STATUS_COBRADO_OPCIONES = ['','Pendiente','Cobrado'];
   const tbody = '<tbody>'+filas.map(r=>{
@@ -16120,7 +16376,11 @@ function renderS4(){
     if(!STATUS_COBRADO_OPCIONES.includes(r.statusCobrado) && r.statusCobrado) STATUS_COBRADO_OPCIONES.push(r.statusCobrado);
     const optsFact = STATUS_FACT_OPCIONES.map(o=>`<option value="${htmlEscape(o)}" ${r.statusFacturacion===o?'selected':''}>${htmlEscape(o)}</option>`).join('');
     const optsCobrado = STATUS_COBRADO_OPCIONES.map(o=>`<option value="${htmlEscape(o)}" ${r.statusCobrado===o?'selected':''}>${o?htmlEscape(o):'—'}</option>`).join('');
+    const checkboxHtml = s4IsSelectable(r)
+      ? `<input type="checkbox" class="s4-row-check" data-codigo="${codigoEsc}" ${isSelected(r)?'checked':''}>`
+      : '';
     return `<tr>
+      <td>${checkboxHtml}</td>
       <td class="cfg-detail">${semanaTxt}</td>
       <td class="cfg-detail">${r.fDespacho||'—'}</td>
       <td class="cfg-detail">${htmlEscape(r.fcl)||'—'}</td>
@@ -16139,9 +16399,16 @@ function renderS4(){
       <td><input type="text" value="${jsAttrEscape(r.nFactura)}" style="width:100px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:5px 7px;border-radius:6px;font-size:11.5px;" onchange="s1UpdateField('${codigoEsc}','nFactura',this.value)"></td>
       <td><input type="date" value="${r.fechaFacturacion||''}" style="width:135px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:5px 7px;border-radius:6px;font-size:11.5px;" onchange="s1UpdateField('${codigoEsc}','fechaFacturacion',this.value)"></td>
       <td><select class="select-cultivo" style="width:120px;margin:0;" onchange="s1UpdateField('${codigoEsc}','statusCobrado',this.value)">${optsCobrado}</select></td>
+      <td class="cfg-detail">${htmlEscape(r.preLiqCodigoActual||'—')}</td>
     </tr>`;
   }).join('')+'</tbody>';
   table.innerHTML = thead+tbody;
+  table.querySelectorAll('.s4-row-check').forEach(cb=>{
+    cb.addEventListener('change', e=>{
+      state.s4_selected[e.target.dataset.codigo] = e.target.checked;
+      renderS4();
+    });
+  });
 }
 ['s1-filtro-cliente','s1-filtro-servicio','s1-filtro-tipo-cliente','s1-filtro-estado-fact','s1-filtro-estado-contenedor','s1-filtro-anio','s1-filtro-mes','s1-filtro-semana'].forEach(id=>{
   document.getElementById(id).addEventListener('change', renderS1);
@@ -16151,6 +16418,295 @@ document.getElementById('s1-filtro-texto').addEventListener('input', renderS1);
   document.getElementById(id).addEventListener('change', renderS4);
 });
 document.getElementById('s4-filtro-texto').addEventListener('input', renderS4);
+
+/* ---------- S4: Pre-Liquidación (agrupar varios registros "Pendiente" de un cliente) ---------- */
+document.getElementById('s4-select-all').addEventListener('click', ()=>{
+  state.serviciosLog.data.forEach(r=>{
+    if(s4IsSelectable(r)) state.s4_selected[r.codigo] = true;
+  });
+  renderS4();
+});
+// Mismo criterio que f1-select-all-filtrados/g1-select-all-filtrados: selecciona solo lo que queda
+// filtrado en pantalla (s4FilasFiltradas), no todos los Pendientes del portal.
+document.getElementById('s4-select-all-filtrados').addEventListener('click', ()=>{
+  s4FilasFiltradas().forEach(r=>{
+    if(s4IsSelectable(r)) state.s4_selected[r.codigo] = true;
+  });
+  renderS4();
+});
+document.getElementById('s4-select-none').addEventListener('click', ()=>{
+  state.serviciosLog.data.forEach(r=>{ state.s4_selected[r.codigo] = false; });
+  renderS4();
+});
+// Mismo arreglo que sincronizarContadorPreliqDesdeServidor (Bajo Rendimiento) y
+// sincronizarContadorPreliqSEDesdeServidor (Sobre Estadía): trae el máximo código real del
+// servidor justo antes de asignar el próximo, para no repetir uno ya usado por otra sesión.
+function nextPreliqCodigoSA(){
+  const anio = new Date().getFullYear();
+  const actual = state.preliqCountersSA[anio] || 0;
+  state.preliqCountersSA[anio] = actual + 1;
+  return 'SA 001-'+String(state.preliqCountersSA[anio]).padStart(6,'0');
+}
+async function sincronizarContadorPreliqSADesdeServidor(){
+  try{
+    const resp = await apiGet({action:'getSheet', sheet:'PreLiquidacionesSA'});
+    if(!resp || !resp.ok || !resp.rows) return;
+    let max = 0;
+    resp.rows.forEach(r=>{
+      const m = /SA 001-(\d+)/.exec(r.codigo||'');
+      if(m) max = Math.max(max, parseInt(m[1],10));
+    });
+    const anio = new Date().getFullYear();
+    state.preliqCountersSA[anio] = Math.max(state.preliqCountersSA[anio]||0, max);
+  }catch(e){
+    // Sin conexión momentánea: se sigue con el contador local tal cual estaba, antes que bloquear
+    // la generación por completo.
+  }
+}
+// Mismo patrón que buildPreLiquidacionSE, adaptado a Servicios Adicionales: a diferencia de Bajo
+// Rendimiento (que exige RUC/dirección ya configurados), acá la búsqueda es "best effort" — el
+// catálogo de clientes de Servicios Adicionales (s1Clientes) es propio y no siempre tiene un cruce
+// exacto con el Catálogo de Clientes compartido (clientesInfo), así que no se bloquea la generación
+// si falta el RUC/dirección — simplemente se deja en blanco y se puede completar a mano después.
+function buildPreLiquidacionSA(){
+  const selCliente = document.getElementById('s4-filtro-cliente');
+  const cliente = selCliente ? selCliente.value : 'TODOS';
+  if(!cliente || cliente==='TODOS'){
+    return {error:'Selecciona un cliente específico (arriba, en el filtro) para generar la Pre-Liquidación.'};
+  }
+  const info = (state.facturacion.clientesInfo||{})[cliente] || {};
+  const filas = s4FilasFiltradas().filter(r=>
+    r.cliente===cliente && s4IsSelectable(r) && state.s4_selected[r.codigo]!==false && (importeDeRegistro(r).valor||0)>0
+  );
+  if(!filas.length){
+    return {error:'No hay registros seleccionados y con Cobro para facturar, de "'+cliente+'", con los filtros actuales.'};
+  }
+  const monedas = new Set(filas.map(monedaDeTarifaServicio));
+  if(monedas.size>1){
+    return {error:'Los registros seleccionados de "'+cliente+'" tienen configuradas monedas distintas — revisa las Tarifas por Cliente antes de generar la Pre-Liquidación.'};
+  }
+  const moneda = monedaDeTarifaServicio(filas[0]);
+  const items = filas.map(r=>({r, monto: importeDeRegistro(r).valor}))
+    .sort((a,b)=> String(a.r.codigo).localeCompare(String(b.r.codigo)));
+  const subtotal = items.reduce((s,x)=>s+x.monto,0);
+  const igv = subtotal*0.18;
+  const total = subtotal+igv;
+  const fechas = items.map(x=>x.r.fDespacho).filter(Boolean).sort();
+  const fechaCorte = fechas.length ? fechas[fechas.length-1] : null;
+  const diasCredito = (info.diasCredito!=null && info.diasCredito!=='') ? Number(info.diasCredito) : 15;
+  return {
+    error: null,
+    cliente, ruc: info.ruc||'', direccion: info.direccion||'', moneda, diasCredito,
+    fechaEmision: new Date().toISOString().slice(0,10),
+    fechaCorte, items, subtotal, igv, total,
+  };
+}
+function buildPreliqPreviewHtmlSA(preliq){
+  const rowsHtml = preliq.items.map(x=>{
+    const r = x.r;
+    const semanaTxt = (r.anio && r.semana) ? semanaKey(r.anio,r.semana) : '—';
+    return `<tr class="detalle-sub">
+      <td>${semanaTxt}</td>
+      <td>${r.fDespacho||'—'}</td>
+      <td style="text-align:left;">${htmlEscape(r.servicio)}</td>
+      <td style="text-align:left;">${htmlEscape(r.producto||'')}</td>
+      <td>${r.nCajas}</td>
+      <td>${fmtMonedaSE(x.monto,preliq.moneda,2)}</td>
+    </tr>`;
+  }).join('');
+  return `
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:16px;">
+      <div>
+        <div style="font-size:15px;font-weight:800;">${htmlEscape(preliq.cliente)}</div>
+        <div class="cfg-detail">RUC: ${htmlEscape(preliq.ruc||'—')}</div>
+        <div class="cfg-detail">${htmlEscape(preliq.direccion||'—')}</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:13px;font-weight:700;">${htmlEscape(preliq.codigo||'')}</div>
+        <div class="cfg-detail">Emisión: ${preliq.fechaEmision||'—'}</div>
+        <div class="cfg-detail">Días de crédito: ${preliq.diasCredito}</div>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="detalle-table"><thead><tr>
+      <th>Semana</th><th>F. Despacho</th><th>Servicio</th><th>Producto</th><th>N° Cajas</th><th>Monto</th>
+    </tr></thead><tbody>${rowsHtml}</tbody></table></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+      <table style="min-width:280px;font-size:12.5px;border-collapse:collapse;border:1px solid var(--border);border-radius:4px;overflow:hidden;">
+        <tr><td style="padding:6px 14px;border-bottom:1px solid var(--border);">Subtotal</td><td style="padding:6px 14px;text-align:right;border-bottom:1px solid var(--border);">${fmtMonedaSE(preliq.subtotal,preliq.moneda,2)}</td></tr>
+        <tr><td style="padding:6px 14px;border-bottom:1px solid var(--border);">I.G.V. 18%</td><td style="padding:6px 14px;text-align:right;border-bottom:1px solid var(--border);">${fmtMonedaSE(preliq.igv,preliq.moneda,2)}</td></tr>
+        <tr style="background:#fff7ad;font-weight:800;"><td style="padding:7px 14px;">Total a Pagar</td><td style="padding:7px 14px;text-align:right;">${fmtMonedaSE(preliq.total,preliq.moneda,2)}</td></tr>
+      </table>
+    </div>
+    ${preliq.fechaCorte?`<div style="font-size:11px;color:var(--text-dim);margin-top:10px;font-style:italic;">Fecha corte: ${preliq.fechaCorte}</div>`:''}
+  `;
+}
+function renderPreliqPreviewSA(){
+  const box = document.getElementById('s4-preliq-preview');
+  const preliq = state.s4_preliq;
+  if(!preliq){ box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  document.getElementById('s4-preliq-content').innerHTML = buildPreliqPreviewHtmlSA(preliq);
+}
+// S5 — Historial de Pre-Liquidaciones: "Ver detalle" de un registro ya guardado (preliq.datos).
+function renderHistorialDetalleSA(preliq){
+  document.getElementById('s5-detalle-preview').style.display = 'block';
+  const content = document.getElementById('s5-detalle-content');
+  content.innerHTML = buildPreliqPreviewHtmlSA(preliq);
+  content.dataset.codigo = preliq.codigo||'';
+  document.getElementById('s5-detalle-preview').scrollIntoView({behavior:'smooth', block:'start'});
+}
+document.getElementById('s4-generar-preliq').addEventListener('click', async ()=>{
+  const errEl = document.getElementById('s4-preliq-error');
+  errEl.textContent = '';
+  const preliq = buildPreLiquidacionSA();
+  if(preliq.error){ errEl.textContent = preliq.error; return; }
+  const btn = document.getElementById('s4-generar-preliq');
+  const textoOriginalBtn = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Verificando...';
+  await sincronizarContadorPreliqSADesdeServidor();
+  btn.textContent = textoOriginalBtn;
+  const codigo = nextPreliqCodigoSA();
+  preliq.codigo = codigo;
+  preliq.items.forEach(x=>{
+    x.r.statusFacturacion = 'Pre-Facturado';
+    x.r.preLiqCodigoActual = codigo;
+    if(!Array.isArray(x.r.preLiqHistorial)) x.r.preLiqHistorial = [];
+    x.r.preLiqHistorial.push({codigo, fecha:new Date().toISOString(), accion:'pre-facturado'});
+  });
+  state.s4_preliq = preliq;
+  // Pedido del usuario: "Historial de Pre-Liquidaciones" (vista s5) — mismo patrón que Bajo
+  // Rendimiento/Sobre Estadía (ver preliqHistorialBR/preliqHistorialSE): un registro propio por
+  // Pre-Liquidación, con su detalle congelado, para Marcar Facturado/Revertir sobre ella COMPLETA.
+  state.preliqHistorialSA.push({
+    codigo, cliente: preliq.cliente, fechaEmision: preliq.fechaEmision, estado: 'PRE_FACTURADO',
+    nItems: preliq.items.length, moneda: preliq.moneda, subtotal: preliq.subtotal, igv: preliq.igv, total: preliq.total,
+    datos: preliq,
+  });
+  scheduleAutosave();
+  renderAll();
+  renderPreliqPreviewSA();
+  document.getElementById('s4-preliq-preview').scrollIntoView({behavior:'smooth', block:'start'});
+});
+document.getElementById('s4-preliq-close').addEventListener('click', ()=>{
+  document.getElementById('s4-preliq-preview').style.display = 'none';
+});
+
+/* ---------- S5: Historial de Pre-Liquidaciones — listado, filtros y "Ver detalle" ---------- */
+function marcarFacturadoPreliqSAUI(codigo){
+  const nFacturaEl = document.getElementById('s5-nfactura-'+codigo);
+  const fechaEl = document.getElementById('s5-fecha-'+codigo);
+  marcarFacturadoPreliqSA(codigo, nFacturaEl ? nFacturaEl.value.trim() : '', fechaEl ? fechaEl.value : '');
+}
+// A diferencia de Bajo Rendimiento/Sobre Estadía, Servicios Adicionales YA registra N° Factura y
+// Fecha Facturación por registro (ver SERVICIOSLOG_HEADERS) — al marcar facturada la Pre-
+// Liquidación completa, de una vez se pueden aplicar esos dos datos a todos sus miembros.
+function marcarFacturadoPreliqSA(codigo, nFactura, fechaFacturacion){
+  const rec = state.preliqHistorialSA.find(p=>p.codigo===codigo);
+  if(!rec || rec.estado!=='PRE_FACTURADO') return;
+  const miembros = state.serviciosLog.data.filter(r=>r.preLiqCodigoActual===codigo && r.statusFacturacion==='Pre-Facturado');
+  miembros.forEach(r=>{
+    r.statusFacturacion = 'Facturado';
+    if(nFactura) r.nFactura = nFactura;
+    if(fechaFacturacion) r.fechaFacturacion = fechaFacturacion;
+    if(!Array.isArray(r.preLiqHistorial)) r.preLiqHistorial = [];
+    r.preLiqHistorial.push({codigo, fecha:new Date().toISOString(), accion:'facturado'});
+  });
+  rec.estado = 'FACTURADO';
+  scheduleAutosave();
+  renderAll();
+}
+function revertirPreliqSA(codigo){
+  const rec = state.preliqHistorialSA.find(p=>p.codigo===codigo);
+  if(!rec || !['PRE_FACTURADO','FACTURADO'].includes(rec.estado)) return;
+  const miembros = state.serviciosLog.data.filter(r=>r.preLiqCodigoActual===codigo && ['Pre-Facturado','Facturado'].includes(r.statusFacturacion));
+  miembros.forEach(r=>{
+    if(!Array.isArray(r.preLiqHistorial)) r.preLiqHistorial = [];
+    r.preLiqHistorial.push({codigo, fecha:new Date().toISOString(), accion:'revertido'});
+    r.statusFacturacion = 'Pendiente';
+    r.preLiqCodigoActual = '';
+  });
+  rec.estado = 'REVERTIDA';
+  scheduleAutosave();
+  renderAll();
+}
+function populateS5ClienteFilter(){
+  const clientes = Array.from(new Set(state.preliqHistorialSA.map(p=>p.cliente).filter(Boolean))).sort();
+  if(state.s5_cliente_filter!=='TODOS' && !clientes.includes(state.s5_cliente_filter)) state.s5_cliente_filter = 'TODOS';
+  const sel = document.getElementById('s5-cliente-filter');
+  sel.innerHTML = '<option value="TODOS">Todos los clientes</option>'+clientes.map(c=>`<option value="${jsAttrEscape(c)}">${htmlEscape(c)}</option>`).join('');
+  sel.value = state.s5_cliente_filter;
+}
+function getS5FilteredHistorial(){
+  const textoFiltro = normalizarTexto(state.s5_texto||'');
+  return state.preliqHistorialSA.filter(p=>{
+    return (state.s5_cliente_filter==='TODOS' || p.cliente===state.s5_cliente_filter) &&
+      (state.s5_estado_filter==='TODOS' || p.estado===state.s5_estado_filter) &&
+      (!state.s5_fecha_desde || !p.fechaEmision || p.fechaEmision>=state.s5_fecha_desde) &&
+      (!state.s5_fecha_hasta || !p.fechaEmision || p.fechaEmision<=state.s5_fecha_hasta) &&
+      (!textoFiltro || normalizarTexto(p.codigo).includes(textoFiltro) || normalizarTexto(p.cliente).includes(textoFiltro));
+  }).sort((a,b)=> String(b.codigo).localeCompare(String(a.codigo)));
+}
+function verDetalleHistorialSAUI(codigo){
+  const rec = state.preliqHistorialSA.find(p=>p.codigo===codigo);
+  if(!rec || !rec.datos) return;
+  renderHistorialDetalleSA(rec.datos);
+}
+document.getElementById('s5-detalle-close').addEventListener('click', ()=>{
+  document.getElementById('s5-detalle-preview').style.display = 'none';
+});
+document.getElementById('s5-cliente-filter').addEventListener('change', e=>{ state.s5_cliente_filter = e.target.value; renderS5(); });
+document.getElementById('s5-estado-filter').addEventListener('change', e=>{ state.s5_estado_filter = e.target.value; renderS5(); });
+document.getElementById('s5-filtro-texto').addEventListener('input', e=>{ state.s5_texto = e.target.value; renderS5(); });
+document.getElementById('s5-fecha-desde').addEventListener('change', e=>{ state.s5_fecha_desde = e.target.value; renderS5(); });
+document.getElementById('s5-fecha-hasta').addEventListener('change', e=>{ state.s5_fecha_hasta = e.target.value; renderS5(); });
+document.getElementById('s5-fecha-clear').addEventListener('click', ()=>{
+  state.s5_fecha_desde=''; state.s5_fecha_hasta=''; renderS5();
+});
+const S5_ESTADO_LABELS = {TODOS:'Todos los estados', PRE_FACTURADO:'Pre-Facturado', FACTURADO:'Facturado', REVERTIDA:'Revertida'};
+function renderS5(){
+  scheduleAutosave();
+  populateS5ClienteFilter();
+  const selEstado = document.getElementById('s5-estado-filter');
+  selEstado.innerHTML = Object.keys(S5_ESTADO_LABELS).map(v=>`<option value="${v}">${S5_ESTADO_LABELS[v]}</option>`).join('');
+  selEstado.value = state.s5_estado_filter;
+  document.getElementById('s5-filtro-texto').value = state.s5_texto||'';
+  document.getElementById('s5-fecha-desde').value = state.s5_fecha_desde||'';
+  document.getElementById('s5-fecha-hasta').value = state.s5_fecha_hasta||'';
+
+  const registros = getS5FilteredHistorial();
+  const table = document.getElementById('s5-table');
+  if(!registros.length){
+    table.innerHTML = '<tr><td class="empty-note">Aún no hay Pre-Liquidaciones generadas.</td></tr>';
+    return;
+  }
+  const thead = '<thead><tr><th>Código</th><th>Cliente</th><th>Fecha</th><th>N° Registros</th><th>Subtotal</th><th>IGV</th><th>Total</th><th>Estado</th><th>Acciones</th></tr></thead>';
+  const tbody = registros.map(p=>{
+    const codigoEsc = jsAttrEscape(p.codigo);
+    const estadoBadge = p.estado==='FACTURADO' ? '<span class="badge green">Facturado</span>'
+      : p.estado==='REVERTIDA' ? '<span class="badge" style="background:#e3e3e3;color:#555;">Revertida</span>'
+      : '<span class="badge" style="background:#cfe8ff;color:#0b5fa5;">Pre-Facturado</span>';
+    const accionesHtml = `<button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="verDetalleHistorialSAUI('${codigoEsc}')">Ver detalle</button> `+
+      (p.estado==='PRE_FACTURADO' ? `
+        <input type="text" id="s5-nfactura-${codigoEsc}" placeholder="N° Factura" style="width:90px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:3px 6px;border-radius:5px;font-size:11px;">
+        <input type="date" id="s5-fecha-${codigoEsc}" style="width:120px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:3px 6px;border-radius:5px;font-size:11px;">
+        <button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="marcarFacturadoPreliqSAUI('${codigoEsc}')">Marcar Facturado</button>
+        <button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="revertirPreliqSA('${codigoEsc}')">Volver a Pendiente</button>`
+        : p.estado==='FACTURADO' ? `<button class="btn small secondary" style="padding:2px 8px;font-size:11px;" onclick="revertirPreliqSA('${codigoEsc}')">Volver a Pendiente</button>` : '');
+    return `<tr>
+      <td style="text-align:left;">${htmlEscape(p.codigo)}</td>
+      <td style="text-align:left;">${htmlEscape(p.cliente)}</td>
+      <td>${p.fechaEmision||'—'}</td>
+      <td>${p.nItems}</td>
+      <td>${fmtMonedaSE(p.subtotal,p.moneda,2)}</td>
+      <td>${fmtMonedaSE(p.igv,p.moneda,2)}</td>
+      <td>${fmtMonedaSE(p.total,p.moneda,2)}</td>
+      <td>${estadoBadge}</td>
+      <td>${accionesHtml}</td>
+    </tr>`;
+  }).join('');
+  table.innerHTML = thead+'<tbody>'+tbody+'</tbody>';
+}
 
 /* ============================================================
    "RESUMEN" (vista "s3") — tabla consolidada de "Registro de Servicios" por Cultivo (campo
@@ -17771,6 +18327,7 @@ function renderAll(){
   if(state.view==='s3') renderS3();
   if(state.view==='s1') renderS1();
   if(state.view==='s4') renderS4();
+  if(state.view==='s5') renderS5();
   if(state.view==='s2') renderS2();
   if(state.view==='h1') renderH1();
   if(state.view==='h2') renderH2();
