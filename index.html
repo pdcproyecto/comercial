@@ -16325,7 +16325,14 @@ function renderS1(){
 // criterio de "seleccionable" que Bajo Rendimiento/Sobre Estadía (ver renderF1/renderG1): se
 // muestra el checkbox en todo registro Pendiente (tenga o no Cobro calculable todavía), y recién al
 // generar (buildPreLiquidacionSA) se filtra a los que sí tienen Cobro>0.
-function s4IsSelectable(r){ return r.statusFacturacion==='Pendiente'; }
+// Corrección: muchos registros de "Seguimiento de Facturación" vienen con "statusFacturacion"
+// en blanco (importados de Excel sin que nadie haya tocado ese campo todavía) -- el <select> de
+// esa columna los MUESTRA como "Pendiente" (al no tener ninguna opción con "selected", el
+// navegador muestra la primera, "Pendiente"), pero el dato guardado sigue siendo '' hasta que se
+// toque esa fila. Si el checkbox solo mirara el texto exacto "Pendiente", nunca aparecería en
+// estos registros -- aunque el usuario los vea (y el portal los trate) como Pendientes en todo lo
+// demás. Se trata el campo en blanco igual que "Pendiente", igual que ya se ve en pantalla.
+function s4IsSelectable(r){ return !r.statusFacturacion || r.statusFacturacion==='Pendiente'; }
 function renderS4(){
   scheduleAutosave();
   const filas = s4FilasFiltradas();
